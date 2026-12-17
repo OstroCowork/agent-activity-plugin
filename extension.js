@@ -1,0 +1,333 @@
+'use strict';
+
+const { AgentTreeStore, extractOutputPreview } = require('./src/AgentTreeStore');
+const { hydrateConversationHistory } = require('./src/HistoryHydrator');
+
+const store = new AgentTreeStore();
+let ctxRef = null;
+
+function emitTreeSlot(run) {
+  if (!ctxRef || !run) return;
+  store.syncGroupStatuses(run);
+  ctxRef.events.emit('plugin.slot.updated', {
+    slot: 'chat.tree',
+    key: run.key,
+    messageId: run.messageId,
+    taskId: run.taskId,
+    data: { nodes: [...run.nodes], hasStages: run.hasStages },
+  });
+}
+
+function resolveToolContainer(run, payload, phase, completePrior) {
+  let stageId;
+  let containerId = null;
+  if (run.hasStages) {
+    const stageIdx = store.resolveStageIdx(run.stages, payload.toolName, phase, payload.stageId);
+    if (completePrior && stageIdx > 0) store.completeStagesUpTo(run, stageIdx - 1);
+    stageId = store.ensureStageNode(run, stageIdx >= 0 ? stageIdx : 0, 'executing');
+    containerId = payload.laneId
+      ? store.ensureWorkerNode(run, stageId, String(payload.laneId), String(payload.agentName || payload.agentId || 'Worker'), 'write')
+      : stageId;
+  }
+  return { stageId, containerId };
+}
+
+function activate(context) {
+  ctxRef = context;
+
+  context.commands.registerCommand('agent-activity.getTree', (key) => {
+    const run = store.runs.get(String(key || 'default'));
+    return run ? [...run.nodes] : [];
+  });
+
+  context.commands.registerCommand('agent-activity.openNode', async (node) => {
+    if (!node || typeof node !== 'object') return { ok: false, error: 'Missing node payload' };
+    if (node.groupKey === 'browser') {
+      return context.commands.execute('shared-browser.open', {}).catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+    const isCmd = node.groupKey === 'command' || node.verb === 'Ran' || node.verb === 'Ran Script';
+    if (isCmd) {
+      return context.commands.execute('terminal-viewer.openCommand', {
+        workspacePath: node.workspacePath || '',
+        command: node.target || node.summary || '',
+        outputPreview: node.outputPreview || '',
+        status: node.status || 'completed',
+      }).catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+    const rel = node.fullPath || node.target || '';
+    if (rel) {
+      const mode = node.groupKey === 'edit' || node.verb === 'Edited' || node.verb === 'Created'
+        ? 'edit'
+        : node.groupKey === 'explore'
+          ? 'explore'
+          : 'analyze';
+      const filePayload = {
+        workspacePath: node.workspacePath || '',
+        relativePath: rel,
+        lineRange: node.lineRange || '',
+        mode,
+        showDiff: Boolean(node.showDiff),
+        added: node.added,
+        removed: node.removed,
+        ...(node.editTarget ? { editTarget: node.editTarget } : {}),
+        ...(node.editReplacement ? { editReplacement: node.editReplacement } : {}),
+        ...(node.diffText ? { diffText: node.diffText } : {}),
+      };
+      return context.commands.execute('readonly-editor.openFile', filePayload)
+        .catch(() => context.commands.execute('file-viewer.openFile', filePayload))
+        .catch((err) => ({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+    }
+    return { ok: false, error: 'Unsupported node action' };
+  });
+
+  context.events.on('ai.loop.started', (p) => {
+    store.recordEvent('ai.loop.started');
+    emitTreeSlot(store.startRun(p || {}));
+  });
+
+  context.events.on('ai.loop.thinking', (p) => {
+    const run = store.getRun(p);
+    if (!run || !run.active) return;
+    const snippet = typeof p?.thinkingSnippet === 'string' ? p.thinkingSnippet.trim() : '';
+    if (!snippet) return;
+    const targetGroupId = run.activeGroupId || (!run.hasStages ? `plain::loop::${run.loopIndex}` : null);
+    const grp = targetGroupId ? run.nodes.find((n) => n.id === targetGroupId) : null;
+    if (grp && grp.liveResponse !== snippet) {
+      store.upsertNode(run, { ...grp, status: 'executing', liveResponse: snippet });
+      emitTreeSlot(run);
+    }
+  });
+
+  context.events.on('ai.loop.turn', (p) => {
+    store.recordEvent('ai.loop.turn');
+    const run = store.getRun(p);
+    if (!run) return;
+    const thinkingText = typeof p.thinkingText === 'string' ? p.thinkingText.trim() : '';
+    const interimText = typeof p.interimText === 'string' ? p.interimText.trim() : '';
+    const turnNum = Number(p.turn ?? 0);
+    if (Number(p.toolCallCount || 0) > 0 && (thinkingText || interimText)) {
+      let stageId;
+      let containerId = null;
+      if (run.hasStages) {
+        const stageIdx = store.resolveStageIdx(run.stages, '', 'planning', p.stageId);
+        stageId = store.ensureStageNode(run, stageIdx >= 0 ? stageIdx : 0, 'executing');
+        containerId = p.laneId
+          ? store.ensureWorkerNode(run, stageId, String(p.laneId), String(p.agentName || p.agentId || 'Worker'), 'write')
+          : stageId;
+      }
+      const groupId = store.ensureActionGroup(run, containerId, 'planning');
+      store.clearLiveResponseOnGroup(run, groupId);
+      const prefix = p.laneId ? `${p.laneId}-` : '';
+      if (thinkingText) {
+        store.upsertNode(run, {
+          id: `turn-${prefix}${turnNum}-thought`,
+          parentId: groupId,
+          stageId,
+          nodeType: 'thought',
+          taskId: run.taskId,
+          phase: 'planning',
+          status: 'completed',
+          summary: thinkingText,
+        });
+      }
+      if (interimText) {
+        store.upsertNode(run, {
+          id: `turn-${prefix}${turnNum}-message`,
+          parentId: groupId,
+          stageId,
+          nodeType: 'message',
+          taskId: run.taskId,
+          phase: 'planning',
+          status: 'completed',
+          summary: interimText,
+        });
+      }
+    }
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.worker.started', (p) => {
+    store.recordEvent('ai.loop.worker.started');
+    const run = store.getRun(p);
+    if (!run) return;
+    const stageIdx = store.resolveStageIdx(run.stages, '', 'coding', p.stageId);
+    if (stageIdx > 0) store.completeStagesUpTo(run, stageIdx - 1);
+    const stageId = stageIdx >= 0 ? store.ensureStageNode(run, stageIdx, 'executing') : (p.stageId || 'stage-default');
+    const parentLaneId = p.parentLaneId ? String(p.parentLaneId) : '';
+    const workerId = store.ensureWorkerNode(run, stageId, String(p.laneId || 'w1'), String(p.agentName || p.agentId || 'Worker'), p.mode, parentLaneId);
+    store.upsertNode(run, {
+      id: workerId,
+      parentId: parentLaneId ? `${stageId}::worker::${parentLaneId}` : stageId,
+      stageId,
+      nodeType: 'worker',
+      taskId: run.taskId,
+      phase: p.mode === 'read_only' ? 'planning' : 'coding',
+      status: 'executing',
+      summary: String(p.agentName || p.agentId || 'Worker'),
+    });
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.worker.finished', (p) => {
+    store.recordEvent('ai.loop.worker.finished');
+    const run = store.getRun(p);
+    if (!run) return;
+    const stageId = String(p.stageId || run.stages[0]?.id || 'stage-default');
+    const workerId = store.ensureWorkerNode(run, stageId, String(p.laneId || 'w1'), String(p.agentName || p.agentId || 'Worker'), 'write');
+    const existing = run.nodes.find((n) => n.id === workerId);
+    store.upsertNode(run, {
+      ...(existing || { id: workerId, parentId: stageId, stageId, nodeType: 'worker', taskId: run.taskId, phase: 'coding', summary: String(p.agentName || 'Worker') }),
+      status: String(p.status || 'completed'),
+    });
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.tool.started', (p) => {
+    store.recordEvent('ai.loop.tool.started');
+    const run = store.getRun(p);
+    if (!run) return;
+    const meta = store.describeTool(p.toolName, p.arguments, Boolean(p.isPluginTool));
+    const { stageId, containerId } = resolveToolContainer(run, p, meta.phase, true);
+    const groupId = store.ensureActionGroup(run, containerId, meta.phase);
+    store.clearLiveResponseOnGroup(run, groupId);
+    // Replace any transient loop thinking/message nodes in this group with the concrete action taken
+    run.nodes = run.nodes.filter(
+      (n) => !(n.parentId === groupId && (n.nodeType === 'thought' || n.nodeType === 'message'))
+    );
+    store.upsertNode(run, {
+      id: `tool-${p.turn}-${p.toolCallId}`,
+      parentId: groupId,
+      stageId,
+      nodeType: 'tool',
+      groupKey: meta.groupKey,
+      taskId: run.taskId,
+      phase: meta.phase,
+      status: 'executing',
+      summary: meta.summary,
+      verb: meta.verb,
+      target: meta.target,
+      fullPath: meta.fullPath,
+      workspacePath: run.workspacePath,
+      ext: meta.ext,
+      lineRange: meta.lineRange,
+    });
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.tool.finished', (p) => {
+    store.recordEvent('ai.loop.tool.finished');
+    const run = store.getRun(p);
+    if (!run) return;
+    const meta = store.describeTool(p.toolName, p.arguments, Boolean(p.isPluginTool));
+    const { stageId, containerId } = resolveToolContainer(run, p, meta.phase, false);
+    const groupId = store.ensureActionGroup(run, containerId, meta.phase);
+    let parsed = {};
+    try { parsed = JSON.parse(p.rawOutput || '{}'); } catch { /* ignore */ }
+    const reported = parsed.result && parsed.result.reported;
+    let added; let removed; let editTarget; let editReplacement;
+    if (p.toolName === 'edit_file' || p.toolName === 'write_file') {
+      try {
+        const a = JSON.parse(p.arguments || '{}');
+        editReplacement = String(a.replacement ?? a.content ?? '').slice(0, 12000);
+        editTarget = a.target ? String(a.target).slice(0, 12000) : '';
+        added = String(a.replacement ?? a.content ?? '').split('\n').filter(Boolean).length;
+        removed = a.target ? String(a.target).split('\n').filter(Boolean).length : 0;
+      } catch { /* ignore */ }
+    }
+    const outputPreview = extractOutputPreview(p.toolName, p.rawOutput);
+    store.upsertNode(run, {
+      id: `tool-${p.turn}-${p.toolCallId}`,
+      parentId: groupId,
+      stageId,
+      nodeType: 'tool',
+      groupKey: meta.groupKey,
+      taskId: run.taskId,
+      phase: meta.phase,
+      status: (reported && reported.status) || (p.ok !== false && parsed.ok !== false ? 'completed' : 'error'),
+      summary: meta.summary,
+      verb: (reported && reported.verb) || meta.verb,
+      target: (reported && reported.target) || meta.target,
+      fullPath: meta.fullPath,
+      workspacePath: run.workspacePath,
+      ext: meta.ext,
+      lineRange: meta.lineRange,
+      ...(typeof added === 'number' ? { added } : {}),
+      ...(typeof removed === 'number' ? { removed } : {}),
+      ...(editTarget ? { editTarget } : {}),
+      ...(editReplacement ? { editReplacement } : {}),
+      ...(outputPreview ? { outputPreview } : {}),
+    });
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.completed', (p) => {
+    store.recordEvent('ai.loop.completed');
+    const run = store.getRun(p);
+    if (!run) return;
+    run.active = false;
+    run.activeGroupId = null;
+    const now = Date.now();
+    run.nodes = run.nodes
+      .filter((n) => n.nodeType !== 'thought' && n.nodeType !== 'message')
+      .map((n) =>
+        n.status === 'thinking' || n.status === 'executing'
+          ? { ...n, status: 'completed', liveResponse: '', completedAt: now }
+          : n.liveResponse
+            ? { ...n, liveResponse: '' }
+            : n
+      );
+    if (run.hasStages) store.completeStagesUpTo(run, run.stages.length - 1);
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.error', (p) => {
+    store.recordEvent('ai.loop.error');
+    const run = store.getRun(p);
+    if (!run) return;
+    run.active = false;
+    run.activeGroupId = null;
+    const active = run.nodes.find((n) => !n.parentId && n.status !== 'completed') || run.nodes[0];
+    if (active) store.upsertNode(run, { ...active, summary: `${active.summary} (Failed)`, status: 'error', liveResponse: '' });
+    emitTreeSlot(run);
+  });
+
+  context.events.on('ai.loop.aborted', (p) => {
+    store.recordEvent('ai.loop.aborted');
+    const run = store.getRun(p);
+    if (!run) return;
+    run.active = false;
+    run.activeGroupId = null;
+    const now = Date.now();
+    run.nodes = run.nodes.map((n) =>
+      n.status === 'thinking' || n.status === 'executing' || n.status === 'idle'
+        ? { ...n, status: 'canceled', liveResponse: '', completedAt: now }
+        : n
+    );
+    emitTreeSlot(run);
+  });
+
+  context.events.on('conversation.history.loaded', (p) => hydrateConversationHistory(store, p, emitTreeSlot));
+
+  context.events.on('conversation.compacted', (p) => {
+    store.recordEvent('conversation.compacted');
+    const cId = String(p?.conversationId || '');
+    for (const [k, r] of store.runs.entries()) {
+      if (r.taskId === cId) store.runs.delete(k);
+    }
+  });
+}
+
+function deactivate() {
+  ctxRef = null;
+}
+
+function getManifest() {
+  return {
+    id: 'ostro.plugins.agent-activity-plugin',
+    name: 'Agent Activity & Tree Tracker',
+    version: '1.2.0',
+    capabilities: ['activity.tracker', 'chat.tree.slot', 'agent.communicate'],
+  };
+}
+
+module.exports = { activate, deactivate, getManifest };

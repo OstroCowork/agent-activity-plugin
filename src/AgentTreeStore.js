@@ -1,0 +1,296 @@
+'use strict';
+
+const CATEGORY_PHRASES = {
+  analyze: 'analyzed',
+  explore: 'explored files',
+  edit: 'edited files',
+  command: 'ran command',
+  db: 'queried context',
+  skill: 'loaded skills',
+  browser: 'used shared browser',
+  plugin: 'ran plugin tools',
+  actions: 'ran actions',
+};
+
+function capitalize(str) {
+  return str ? str.charAt(0).toUpperCase() + str.slice(1) : '';
+}
+
+function buildDynamicGroupSummary(tools) {
+  if (!tools || tools.length === 0) return 'Working...';
+  const seen = [];
+  for (const t of tools) {
+    const key = t.groupKey || 'actions';
+    if (!seen.includes(key)) seen.push(key);
+  }
+  if (seen.length === 1 && seen[0] === 'analyze') return 'Analyzed files';
+  const phrases = seen.map((k) => CATEGORY_PHRASES[k] || 'ran tools');
+  if (phrases.length === 1) return capitalize(phrases[0]);
+  if (phrases.length === 2) return capitalize(`${phrases[0]} and ${phrases[1]}`);
+  return capitalize(`${phrases.slice(0, -1).join(', ')} and ${phrases[phrases.length - 1]}`);
+}
+
+function extractOutputPreview(toolName, rawOutput) {
+  if (!rawOutput) return undefined;
+  try {
+    const parsed = JSON.parse(rawOutput);
+    const parts = [parsed.stdout, parsed.stderr, parsed.error, parsed.output]
+      .map((v) => (typeof v === 'string' ? v.trim() : ''))
+      .filter(Boolean);
+    const clean = parts.join('\n');
+    if (!clean) return undefined;
+    return clean.length > 4000 ? `${clean.slice(0, 4000)}\n…` : clean;
+  } catch {
+    if (toolName === 'run_command') {
+      const clean = String(rawOutput).trim();
+      return clean ? (clean.length > 4000 ? `${clean.slice(0, 4000)}\n…` : clean) : undefined;
+    }
+    return undefined;
+  }
+}
+
+class AgentTreeStore {
+  totalEvents = 0;
+  lastTopic = 'idle';
+  runs = new Map();
+
+  recordEvent(topic) {
+    this.totalEvents += 1;
+    this.lastTopic = topic;
+  }
+
+  summary() {
+    let nodeCount = 0;
+    for (const run of this.runs.values()) nodeCount += run.nodes.length;
+    return { totalEvents: this.totalEvents, lastTopic: this.lastTopic, nodeCount };
+  }
+
+  inferPhase(stage, idx, total) {
+    const label = `${stage.id || ''} ${stage.name || ''}`.toLowerCase();
+    if (idx === 0 || /(take|request|plan|inspect|ba|arch)/.test(label)) return 'planning';
+    if (idx === total - 1 || /(done|verify|qa|audit|release|merge)/.test(label)) return 'verification';
+    return 'coding';
+  }
+
+  describeTool(toolName, rawArgs, isPluginTool) {
+    let args = {};
+    try { args = JSON.parse(rawArgs || '{}'); } catch { /* ignore */ }
+    if (toolName && toolName.startsWith('browser_')) {
+      const target = String(args.url || args.selector || args.text || toolName.replace(/^browser_/, ''));
+      return {
+        verb: 'Browser',
+        target,
+        ext: 'web',
+        phase: 'verification',
+        groupKey: 'browser',
+        summary: `Browser ${toolName.replace(/^browser_/, '')}: ${target}`,
+      };
+    }
+    if (isPluginTool) {
+      return { verb: 'Plugin', target: toolName, ext: 'plugin', phase: 'coding', groupKey: 'plugin', summary: `Plugin: ${toolName}` };
+    }
+    const pathVal = String(args.relativePath || args.path || args.filePath || args.file || '.');
+    const parts = pathVal.split(/[\\/]/).filter(Boolean);
+    const target = parts.length > 0 ? parts[parts.length - 1] : pathVal;
+    const dotIdx = target.lastIndexOf('.');
+    const ext = dotIdx > 0 ? target.slice(dotIdx + 1).toLowerCase() : undefined;
+
+    if (toolName === 'list_files') return { verb: 'Explored', target, fullPath: pathVal, phase: 'indexing', groupKey: 'explore', summary: `Explored ${target}` };
+    if (toolName === 'search_code') {
+      const pat = String(args.pattern || target);
+      return { verb: 'Searched', target: pat, fullPath: pathVal, phase: 'indexing', groupKey: 'explore', summary: `Searched ${pat}` };
+    }
+    if (toolName === 'read_file') {
+      const lr = args.startLine && args.endLine ? `#L${args.startLine}-${args.endLine}` : undefined;
+      return { verb: 'Analyzed', target, fullPath: pathVal, ext, lineRange: lr, phase: 'indexing', groupKey: 'analyze', summary: `Analyzed ${target}` };
+    }
+    if (toolName === 'read_files') {
+      const list = Array.isArray(args.relativePaths) ? args.relativePaths.map(String) : [];
+      const label = list.length === 1 && list[0] ? list[0].split(/[\\/]/).pop() || list[0] : `${list.length} files`;
+      return { verb: 'Analyzed', target: label, fullPath: list[0] || '.', phase: 'indexing', groupKey: 'analyze', summary: `Analyzed ${label}` };
+    }
+    if (toolName === 'query_conversation_db') {
+      const sql = String(args.sql || '');
+      const m = sql.match(/\bFROM\s+([a-z0-9_]+)/i);
+      const tbl = m ? m[1] : 'conversation_activities';
+      return { verb: 'Queried', target: tbl, ext: 'db', phase: 'indexing', groupKey: 'db', summary: `Queried ${tbl}` };
+    }
+    if (toolName === 'write_file') return { verb: 'Created', target, fullPath: pathVal, ext, phase: 'coding', groupKey: 'edit', summary: `Created ${target}` };
+    if (toolName === 'edit_file') return { verb: 'Edited', target, fullPath: pathVal, ext, phase: 'coding', groupKey: 'edit', summary: `Edited ${target}` };
+    if (toolName === 'run_command') {
+      const cmd = String(args.command || 'command');
+      return { verb: 'Ran', target: cmd, ext: 'sh', phase: 'testing', groupKey: 'command', summary: `Ran ${cmd}` };
+    }
+    if (toolName === 'load_skill') {
+      const skillSlug = String(args.slug || 'skill');
+      const label = args.filePath ? `${skillSlug}/${args.filePath}` : skillSlug;
+      return { verb: 'Loaded Skill', target: label, ext: 'skill', phase: 'indexing', groupKey: 'skill', summary: `Loaded Skill ${label}` };
+    }
+    if (toolName === 'run_skill_script') {
+      const label = `${String(args.slug || 'skill')}/${String(args.scriptPath || 'script')}`;
+      return { verb: 'Ran Script', target: label, ext: 'sh', phase: 'testing', groupKey: 'command', summary: `Ran Script ${label}` };
+    }
+    if (toolName === 'load_mcp_tools') {
+      const srv = String(args.serverId || args.serverName || 'mcp');
+      return { verb: 'Connected MCP', target: srv, ext: 'plugin', phase: 'indexing', groupKey: 'plugin', summary: `Connected MCP ${srv}` };
+    }
+    return { verb: 'Used', target: toolName, phase: 'coding', groupKey: 'actions', summary: toolName };
+  }
+
+  resolveStageIdx(stages, toolName, phase, explicitStageId) {
+    if (!stages || stages.length === 0) return -1;
+    if (explicitStageId) {
+      const found = stages.findIndex((s) => s.id === explicitStageId);
+      if (found >= 0) return found;
+    }
+    const n = stages.length;
+    if (n <= 1) return 0;
+    if (phase === 'testing') return n - 1;
+    if (phase === 'coding' || toolName === 'write_file' || toolName === 'edit_file' || toolName === 'run_command') {
+      return n >= 4 ? 2 : n >= 3 ? 1 : 0;
+    }
+    return n >= 3 ? 1 : 0;
+  }
+
+  upsertNode(run, node) {
+    const idx = run.nodes.findIndex((n) => n.id === node.id);
+    const now = Date.now();
+    const existing = idx >= 0 ? run.nodes[idx] : null;
+    const next = {
+      ...(existing || {}),
+      ...node,
+      startedAt: existing ? existing.startedAt : (node.startedAt || now),
+      completedAt:
+        node.completedAt !== undefined
+          ? node.completedAt
+          : (node.status === 'completed' || node.status === 'error' || node.status === 'canceled' ? now : undefined),
+    };
+    if (idx >= 0) run.nodes[idx] = next;
+    else run.nodes.push(next);
+  }
+
+  ensureStageNode(run, stageIdx, status) {
+    const s = run.stages[stageIdx];
+    if (!s) return null;
+    const existing = run.nodes.find((n) => n.id === s.id);
+    this.upsertNode(run, {
+      id: s.id,
+      parentId: null,
+      nodeType: 'stage',
+      taskId: run.taskId,
+      phase: this.inferPhase(s, stageIdx, run.stages.length),
+      status: status || (existing ? existing.status : 'executing'),
+      summary: s.name,
+    });
+    return s.id;
+  }
+
+  ensureWorkerNode(run, stageId, laneId, agentName, mode, parentLaneId) {
+    const workerId = `${stageId}::worker::${laneId}`;
+    const parentNodeId = parentLaneId ? `${stageId}::worker::${parentLaneId}` : stageId;
+    const existing = run.nodes.find((n) => n.id === workerId);
+    if (!existing) {
+      this.upsertNode(run, {
+        id: workerId,
+        parentId: parentNodeId,
+        stageId,
+        nodeType: 'worker',
+        taskId: run.taskId,
+        phase: mode === 'read_only' ? 'planning' : 'coding',
+        status: 'executing',
+        summary: agentName || laneId,
+      });
+    }
+    return workerId;
+  }
+
+  ensureActionGroup(run, parentContainerId, phase) {
+    const groupId = parentContainerId ? `${parentContainerId}::actions` : `plain::loop::${run.loopIndex}`;
+    const existing = run.nodes.find((n) => n.id === groupId);
+    if (!existing) {
+      this.upsertNode(run, {
+        id: groupId,
+        parentId: parentContainerId || null,
+        nodeType: 'group',
+        loopIndex: run.loopIndex,
+        taskId: run.taskId,
+        phase: phase || 'coding',
+        status: 'executing',
+        summary: '',
+      });
+    }
+    run.activeGroupId = groupId;
+    return groupId;
+  }
+
+  clearLiveResponseOnGroup(run, groupId) {
+    const grp = run.nodes.find((n) => n.id === groupId);
+    if (grp && grp.liveResponse) this.upsertNode(run, { ...grp, liveResponse: '' });
+  }
+
+  syncGroupStatuses(run) {
+    for (const grp of run.nodes) {
+      if (grp.nodeType !== 'group') continue;
+      const kids = run.nodes.filter((n) => n.parentId === grp.id && n.nodeType === 'tool');
+      if (kids.length === 0) continue;
+      const anyBusy = kids.some((k) => k.status === 'executing' || k.status === 'thinking');
+      const anyError = kids.some((k) => k.status === 'error');
+      const anyCanceled = kids.some((k) => k.status === 'canceled');
+      const isCurrentActiveGroup = Boolean(run.active && grp.id === run.activeGroupId);
+      const nextStatus = anyBusy || isCurrentActiveGroup ? 'executing' : anyCanceled ? 'canceled' : anyError ? 'error' : 'completed';
+      const nextSummary = buildDynamicGroupSummary(kids);
+      if (grp.status !== nextStatus || grp.summary !== nextSummary) {
+        this.upsertNode(run, { ...grp, status: nextStatus, summary: nextSummary });
+      }
+    }
+  }
+
+  completeStagesUpTo(run, inclusiveIdx) {
+    if (!run.hasStages || inclusiveIdx < 0) return;
+    const limit = Math.min(inclusiveIdx, run.stages.length - 1);
+    for (let i = 0; i <= limit; i++) {
+      const s = run.stages[i];
+      const cur = run.nodes.find((n) => n.id === s.id);
+      if (cur && cur.status !== 'completed') {
+        this.upsertNode(run, {
+          id: s.id,
+          parentId: null,
+          nodeType: 'stage',
+          taskId: run.taskId,
+          phase: this.inferPhase(s, i, run.stages.length),
+          status: 'completed',
+          summary: s.name,
+        });
+      }
+    }
+  }
+
+  startRun(payload) {
+    const key = payload.messageId || payload.taskId || 'default';
+    const stages = Array.isArray(payload.stages) ? payload.stages.filter((s) => s && s.enabled !== false) : [];
+    const hasStages = stages.length > 0;
+    const run = {
+      key,
+      taskId: payload.taskId || key,
+      messageId: payload.messageId,
+      workspacePath: payload.workspacePath || '',
+      stages,
+      hasStages,
+      loopIndex: 0,
+      active: true,
+      activeGroupId: null,
+      nodes: [],
+    };
+    if (hasStages) this.ensureStageNode(run, 0, 'thinking');
+    else this.ensureActionGroup(run, null, 'planning');
+    this.runs.set(key, run);
+    return run;
+  }
+
+  getRun(payload) {
+    const key = (payload && (payload.messageId || payload.taskId)) || 'default';
+    return this.runs.get(key);
+  }
+}
+
+module.exports = { AgentTreeStore, buildDynamicGroupSummary, extractOutputPreview };

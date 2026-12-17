@@ -1,0 +1,71 @@
+{
+  "name": "agent-activity-plugin",
+  "displayName": "Agent Activity & Tree Tracker",
+  "description": "Antigravity plain & SDLC execution tree with click-to-open File Editor & Terminal viewers.",
+  "version": "1.0.0",
+  "publisher": "ostrojs",
+  "type": "commonjs",
+  "extensionKind": "plugins",
+  "main": "./extension.js",
+  "os": [
+    "darwin",
+    "win32",
+    "linux"
+  ],
+  "engines": {
+    "ostroCowork": "^5.0.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "dependencies": {
+    "coreTools": [
+      "list_files",
+      "read_file",
+      "search_code",
+      "edit_file",
+      "write_file",
+      "run_command"
+    ],
+    "plugins": [
+      "readonly-file-editor-plugin",
+      "file-editor-viewer-plugin",
+      "terminal-viewer-plugin"
+    ]
+  },
+  "contributes": {
+    "tray": true,
+    "pipelines": [
+      "chat.tree.render",
+      "agent.communicate"
+    ],
+    "commands": [
+      "agent-activity.getTree",
+      "agent-activity.openNode"
+    ]
+  },
+  "publisherTier": "official_default",
+  "removable": false,
+  "audience": "system_only",
+  "trustStatus": "verified_official",
+  "isSystem": true,
+  "schemaVersion": "1.0",
+  "permissions": [
+    "ui.tree",
+    "ui.drawer"
+  ],
+  "author": "Amar Kumar Singh <amar@ostrojs.com> (https://github.com/OstroCowork)",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/OstroCowork/agent-activity-plugin#readme",
+  "bugs": {
+    "url": "https://github.com/OstroCowork/agent-activity-plugin/issues"
+  },
+  "repository": {
+    "type": "git",
+    "provider": "github",
+    "url": "https://github.com/OstroCowork/agent-activity-plugin.git",
+    "directory": "",
+    "branch": "main",
+    "browseUrl": "https://github.com/OstroCowork/agent-activity-plugin"
+  }
+}
