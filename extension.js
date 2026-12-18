@@ -259,6 +259,7 @@ function activate(context) {
         batchStatusOk = only.ok !== false;
       } else if (parsedSub.length > 1) {
         subFiles = parsedSub;
+        finalTarget = `${parsedSub.length} files`;
         batchStatusOk = parsedSub.some((f) => f.ok !== false);
       }
     }

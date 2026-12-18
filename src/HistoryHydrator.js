@@ -167,6 +167,7 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
           subFiles = undefined;
         } else if (parsedSub.length > 1) {
           subFiles = parsedSub;
+          finalTarget = `${parsedSub.length} files`;
           if (parsedSub.some((f) => f.ok !== false) && finalStatus === 'error') {
             finalStatus = 'completed';
           }
