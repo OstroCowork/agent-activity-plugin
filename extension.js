@@ -384,6 +384,20 @@ function activate(context) {
       if (r.taskId === cId) store.runs.delete(k);
     }
   });
+
+  context.events.on('conversation.deleted', (p) => {
+    const cId = String(p?.conversationId || '');
+    for (const [k, r] of store.runs.entries()) {
+      if (r.taskId === cId) store.runs.delete(k);
+    }
+  });
+
+  context.events.on('project.deleted', (p) => {
+    const ids = new Set(Array.isArray(p?.conversationIds) ? p.conversationIds.map(String) : []);
+    for (const [k, r] of store.runs.entries()) {
+      if (ids.has(r.taskId)) store.runs.delete(k);
+    }
+  });
 }
 
 function deactivate() {

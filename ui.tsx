@@ -22,7 +22,9 @@ export default function AgentActivityTree({
     : Array.isArray(directNodes)
       ? directNodes
       : [];
-  const [treeOpen, setTreeOpen] = useState<boolean>(() => nodes.some(isBusy));
+  const [treeOpen, setTreeOpen] = useState<boolean>(
+    () => nodes.some(isBusy) || nodes.some((n) => n.nodeType === 'tool' && !n.stageId)
+  );
   useEffect(() => {
     ensureShimmerStyle();
   }, []);

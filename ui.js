@@ -436,7 +436,9 @@ function AgentActivityTree({
   onSelectNode
 }) {
   const nodes = Array.isArray(slotPayload?.nodes) ? slotPayload.nodes : Array.isArray(directNodes) ? directNodes : [];
-  const [treeOpen, setTreeOpen] = (0, import_react5.useState)(() => nodes.some(isBusy));
+  const [treeOpen, setTreeOpen] = (0, import_react5.useState)(
+    () => nodes.some(isBusy) || nodes.some((n) => n.nodeType === "tool" && !n.stageId)
+  );
   (0, import_react5.useEffect)(() => {
     ensureShimmerStyle();
   }, []);
