@@ -73,7 +73,7 @@ function useSecondClock(active) {
 function Chevron() {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { className: "ostro-chev ml-1 text-slate-500", children: "\u203A" });
 }
-var isBusy = (n) => n.status !== "completed" && n.status !== "error" && n.status !== "idle" && n.status !== "canceled";
+var isBusy = (n) => n.status !== "completed" && n.status !== "error" && n.status !== "idle" && n.status !== "canceled" && n.status !== "skipped";
 function formatDuration(startMs, endMs, isRunning = false) {
   const elapsedSec = Math.max(0, Math.floor((endMs - startMs) / 1e3));
   const sec = isRunning ? elapsedSec : Math.max(1, elapsedSec);
@@ -144,6 +144,22 @@ ${node.outputPreview}` : cmdText;
           className: `inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 text-left font-medium hover:text-white hover:underline ${active ? "ostro-text-highlighter" : "text-slate-200"}`,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: "truncate", children: shortCmd }),
+            node.cacheMode && node.cacheMode !== "fresh" && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              "span",
+              {
+                title: "Served from DB SHA-256 directory cache",
+                style: {
+                  fontSize: 9.5,
+                  padding: "0px 5px",
+                  borderRadius: 4,
+                  border: "1px solid rgba(16,185,129,0.35)",
+                  backgroundColor: "rgba(16,185,129,0.1)",
+                  color: "#6ee7b7"
+                },
+                className: "shrink-0 font-mono",
+                children: "cached"
+              }
+            ),
             /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { className: `ostro-chev shrink-0 text-slate-500 transition-transform ${open ? "rotate-90" : ""}`, children: "\u203A" })
           ]
         }
@@ -384,10 +400,11 @@ function ActionGroupBranch({
   const grpBusy = isBusy(group) || tools.some(isBusy);
   const hasRunningLeaf = tools.some((t) => busyToolIds.has(t.id));
   if (tools.length === 0) {
+    if (!grpBusy) return null;
     if (group.liveResponse) {
-      return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "text-[11px] leading-relaxed text-slate-300", children: group.liveResponse });
+      return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "truncate max-w-[520px] text-[11px] leading-relaxed text-slate-300", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ostro-text-highlighter", children: group.liveResponse }) });
     }
-    return grpBusy ? /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "text-[11px]", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ostro-text-highlighter", children: "Thinking..." }) }) : null;
+    return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "text-[11px]", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ostro-text-highlighter", children: "Thinking..." }) });
   }
   return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { open: true, className: "ostro-group", children: [
     /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { className: "inline-flex w-fit cursor-pointer list-none items-center select-none hover:text-slate-200", children: [
@@ -408,39 +425,8 @@ function ActionGroupBranch({
         },
         children: [
           tools.map((n) => {
-            if (n.nodeType === "thought") {
-              const preview = n.summary.split(/\r?\n/)[0].slice(0, 110);
-              const hasMore = n.summary.length > preview.length;
-              return /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("details", { className: "py-0.5 text-[11px] text-slate-400", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("summary", { className: "inline-flex cursor-pointer list-none items-center gap-1 select-none italic text-slate-500 hover:text-slate-300", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { style: { color: "#64748b" }, children: "Thinking" }),
-                  /* @__PURE__ */ (0, import_jsx_runtime4.jsxs)("span", { className: "truncate max-w-[380px] text-slate-400/90", children: [
-                    "\xB7 ",
-                    preview,
-                    hasMore ? "\u2026" : ""
-                  ] }),
-                  hasMore && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(Chevron, {})
-                ] }),
-                hasMore && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-                  "div",
-                  {
-                    style: { borderLeft: "2px solid rgba(100,116,139,0.35)", paddingLeft: 8, marginTop: 4 },
-                    className: "whitespace-pre-wrap text-[11px] italic leading-relaxed text-slate-400",
-                    children: n.summary
-                  }
-                )
-              ] }, n.id);
-            }
-            if (n.nodeType === "message") {
-              return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
-                "div",
-                {
-                  style: { borderLeft: "2px solid rgba(56,189,248,0.35)", paddingLeft: 8, margin: "4px 0" },
-                  className: "whitespace-pre-wrap text-[11.5px] leading-relaxed text-slate-300",
-                  children: n.summary
-                },
-                n.id
-              );
+            if (n.nodeType === "thought" || n.nodeType === "message") {
+              return null;
             }
             return /* @__PURE__ */ (0, import_jsx_runtime4.jsx)(
               ToolRow,
@@ -454,7 +440,7 @@ function ActionGroupBranch({
               n.id
             );
           }),
-          group.liveResponse && !hasRunningLeaf && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "pt-0.5 text-[11px] leading-relaxed text-slate-300", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: grpBusy ? "ostro-text-highlighter" : "text-slate-300", children: group.liveResponse }) }),
+          grpBusy && group.liveResponse && !hasRunningLeaf && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "truncate max-w-[520px] pt-0.5 text-[11px] leading-relaxed text-slate-300", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ostro-text-highlighter", children: group.liveResponse }) }),
           grpBusy && !hasRunningLeaf && !group.liveResponse && /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("div", { className: "pt-0.5 text-[11px]", children: /* @__PURE__ */ (0, import_jsx_runtime4.jsx)("span", { className: "ostro-text-highlighter", children: "Thinking..." }) })
         ]
       }
@@ -631,6 +617,35 @@ function AgentActivityTree({
           const workers = workersByParent.get(stage.id) ?? [];
           const directGroups = groupsByParent.get(stage.id) ?? [];
           const stageBusy = isBusy(stage) || workers.some(isBusy) || directGroups.some((g) => isBusy(g) || (toolsByGroup.get(g.id) ?? []).some(isBusy));
+          const isSkipped = !stageBusy && directGroups.length === 0 && workers.length === 0 && stage.status === "skipped";
+          if (isSkipped) {
+            return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(
+              "div",
+              {
+                className: "ostro-stage flex items-center gap-2 text-[11.5px]",
+                style: { marginTop: 5, marginLeft: 14, paddingLeft: 10, borderLeft: "1px solid rgba(148,163,184,0.12)" },
+                children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "text-slate-500", children: stage.summary }),
+                  /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(
+                    "span",
+                    {
+                      style: {
+                        fontSize: 9.5,
+                        padding: "0px 6px",
+                        borderRadius: 4,
+                        border: "1px solid rgba(148,163,184,0.2)",
+                        backgroundColor: "rgba(148,163,184,0.06)",
+                        color: "#64748b"
+                      },
+                      className: "font-mono",
+                      children: "skipped"
+                    }
+                  )
+                ]
+              },
+              stage.id
+            );
+          }
           const stageEnd = stageBusy ? clockNow : stage.completedAt || stage.startedAt;
           const stageDur = formatDuration(stage.startedAt, stageEnd, stageBusy);
           return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("details", { open: true, className: "ostro-stage", style: { marginTop: 6, marginLeft: 14, paddingLeft: 10, borderLeft: "1px solid rgba(148,163,184,0.16)" }, children: [

@@ -20,16 +20,21 @@ export function ActionGroupBranch({
   const grpBusy = isBusy(group) || tools.some(isBusy);
   const hasRunningLeaf = tools.some((t) => busyToolIds.has(t.id));
 
-  // No tools yet: the run header already says "Working...", so show only live text (if any)
+  // No tools yet: show short active loop summary ONLY while running (removed immediately once stopped)
   if (tools.length === 0) {
+    if (!grpBusy) return null;
     if (group.liveResponse) {
-      return <div className="text-[11px] leading-relaxed text-slate-300">{group.liveResponse}</div>;
+      return (
+        <div className="truncate max-w-[520px] text-[11px] leading-relaxed text-slate-300">
+          <span className="ostro-text-highlighter">{group.liveResponse}</span>
+        </div>
+      );
     }
-    return grpBusy ? (
+    return (
       <div className="text-[11px]">
         <span className="ostro-text-highlighter">Thinking...</span>
       </div>
-    ) : null;
+    );
   }
 
   return (
@@ -53,37 +58,8 @@ export function ActionGroupBranch({
         }}
       >
         {tools.map((n) => {
-          if (n.nodeType === 'thought') {
-            const preview = n.summary.split(/\r?\n/)[0].slice(0, 110);
-            const hasMore = n.summary.length > preview.length;
-            return (
-              <details key={n.id} className="py-0.5 text-[11px] text-slate-400">
-                <summary className="inline-flex cursor-pointer list-none items-center gap-1 select-none italic text-slate-500 hover:text-slate-300">
-                  <span style={{ color: '#64748b' }}>Thinking</span>
-                  <span className="truncate max-w-[380px] text-slate-400/90">· {preview}{hasMore ? '…' : ''}</span>
-                  {hasMore && <Chevron />}
-                </summary>
-                {hasMore && (
-                  <div
-                    style={{ borderLeft: '2px solid rgba(100,116,139,0.35)', paddingLeft: 8, marginTop: 4 }}
-                    className="whitespace-pre-wrap text-[11px] italic leading-relaxed text-slate-400"
-                  >
-                    {n.summary}
-                  </div>
-                )}
-              </details>
-            );
-          }
-          if (n.nodeType === 'message') {
-            return (
-              <div
-                key={n.id}
-                style={{ borderLeft: '2px solid rgba(56,189,248,0.35)', paddingLeft: 8, margin: '4px 0' }}
-                className="whitespace-pre-wrap text-[11.5px] leading-relaxed text-slate-300"
-              >
-                {n.summary}
-              </div>
-            );
+          if (n.nodeType === 'thought' || n.nodeType === 'message') {
+            return null;
           }
           return (
             <ToolRow
@@ -96,9 +72,9 @@ export function ActionGroupBranch({
             />
           );
         })}
-        {group.liveResponse && !hasRunningLeaf && (
-          <div className="pt-0.5 text-[11px] leading-relaxed text-slate-300">
-            <span className={grpBusy ? 'ostro-text-highlighter' : 'text-slate-300'}>{group.liveResponse}</span>
+        {grpBusy && group.liveResponse && !hasRunningLeaf && (
+          <div className="truncate max-w-[520px] pt-0.5 text-[11px] leading-relaxed text-slate-300">
+            <span className="ostro-text-highlighter">{group.liveResponse}</span>
           </div>
         )}
         {grpBusy && !hasRunningLeaf && !group.liveResponse && (

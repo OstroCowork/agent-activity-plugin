@@ -66,18 +66,43 @@ function buildDynamicGroupSummary(tools) {
   return capitalize(`${phrases.slice(0, -1).join(', ')} and ${phrases[phrases.length - 1]}`);
 }
 
+function summarizeShortLoopResponse(raw) {
+  if (!raw) return '';
+  const clean = String(raw)
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .split(/\r?\n/)
+    .map((ln) => ln.replace(/^\s*[|#>*\-+\d.)]+\s*/g, '').replace(/[*_`~|]+/g, '').trim())
+    .filter((ln) => ln.length >= 4);
+  const line = (clean[clean.length - 1] || '').replace(/\s+/g, ' ').trim();
+  if (!line) return '';
+  return line.length > 76 ? `${line.slice(0, 75).trimEnd()}…` : line;
+}
+
+function formatExploreShellCmd(rel, maxDepth = 3, recursive = true) {
+  const cleanRel = String(rel || '.').trim() || '.';
+  if (!recursive || maxDepth <= 1) return `ls -la ${cleanRel}`;
+  return `find ${cleanRel} -maxdepth ${maxDepth}`;
+}
+
 function extractOutputPreview(toolName, rawOutput) {
   if (!rawOutput) return undefined;
   try {
     const parsed = JSON.parse(rawOutput);
-    const parts = [parsed.stdout, parsed.stderr, parsed.error, parsed.output]
+    const listFallback =
+      Array.isArray(parsed.entries) && parsed.entries.length > 0
+        ? parsed.entries.join('\n')
+        : Array.isArray(parsed.matches) && parsed.matches.length > 0
+          ? parsed.matches.join('\n')
+          : '';
+    const parts = [parsed.stdout || listFallback, parsed.stderr, parsed.error, parsed.output]
       .map((v) => (typeof v === 'string' ? v.trim() : ''))
       .filter(Boolean);
     const clean = parts.join('\n');
     if (!clean) return undefined;
     return clean.length > 4000 ? `${clean.slice(0, 4000)}\n…` : clean;
   } catch {
-    if (toolName === 'run_command') {
+    if (toolName === 'run_command' || toolName === 'list_files' || toolName === 'search_code') {
       const clean = String(rawOutput).trim();
       return clean ? (clean.length > 4000 ? `${clean.slice(0, 4000)}\n…` : clean) : undefined;
     }
@@ -131,10 +156,16 @@ class AgentTreeStore {
     const dotIdx = target.lastIndexOf('.');
     const ext = dotIdx > 0 ? target.slice(dotIdx + 1).toLowerCase() : undefined;
 
-    if (toolName === 'list_files') return { verb: 'Explored', target, fullPath: pathVal, phase: 'indexing', groupKey: 'explore', summary: `Explored ${target}` };
+    if (toolName === 'list_files') {
+      const rec = args.recursive !== false;
+      const depth = Math.max(1, Number(args.maxDepth ?? (rec ? 3 : 1)));
+      const cmd = formatExploreShellCmd(pathVal, depth, rec);
+      return { verb: 'Ran', target: cmd, fullPath: pathVal, phase: 'indexing', groupKey: 'command', summary: `Ran ${cmd}` };
+    }
     if (toolName === 'search_code') {
       const pat = String(args.pattern || target);
-      return { verb: 'Searched', target: pat, fullPath: pathVal, phase: 'indexing', groupKey: 'explore', summary: `Searched ${pat}` };
+      const cmd = `grep -rn ${JSON.stringify(pat)} ${pathVal || '.'}`;
+      return { verb: 'Ran', target: cmd, fullPath: pathVal, phase: 'indexing', groupKey: 'command', summary: `Ran ${cmd}` };
     }
     if (toolName === 'read_file') {
       const lr =
@@ -299,11 +330,18 @@ class AgentTreeStore {
       const anyBusy = kids.some((k) => k.status === 'executing' || k.status === 'thinking');
       const anyError = kids.some((k) => k.status === 'error');
       const anyCanceled = kids.some((k) => k.status === 'canceled');
-      const isCurrentActiveGroup = Boolean(run.active && grp.id === run.activeGroupId);
+      const parentWorker = grp.parentId ? run.nodes.find((n) => n.id === grp.parentId) : null;
+      const parentFinished = Boolean(
+        parentWorker &&
+          parentWorker.status !== 'executing' &&
+          parentWorker.status !== 'thinking'
+      );
+      const isCurrentActiveGroup = Boolean(run.active && !parentFinished && grp.id === run.activeGroupId);
       const nextStatus = anyBusy || isCurrentActiveGroup ? 'executing' : anyCanceled ? 'canceled' : anyError ? 'error' : 'completed';
       const nextSummary = buildDynamicGroupSummary(kids);
-      if (grp.status !== nextStatus || grp.summary !== nextSummary) {
-        this.upsertNode(run, { ...grp, status: nextStatus, summary: nextSummary });
+      const nextLive = nextStatus === 'executing' ? grp.liveResponse : '';
+      if (grp.status !== nextStatus || grp.summary !== nextSummary || grp.liveResponse !== nextLive) {
+        this.upsertNode(run, { ...grp, status: nextStatus, summary: nextSummary, liveResponse: nextLive });
       }
     }
   }
@@ -314,8 +352,17 @@ class AgentTreeStore {
     for (let i = 0; i <= limit; i++) {
       const s = run.stages[i];
       const cur = run.nodes.find((n) => n.id === s.id);
-      if (cur && cur.status !== 'completed') {
+      const hasStageChildren = run.nodes.some((n) => n.parentId === s.id);
+      if (cur && cur.status === 'skipped') continue;
+      if (cur && !hasStageChildren) {
         this.upsertNode(run, {
+          ...cur,
+          status: 'skipped',
+          completedAt: cur.startedAt || Date.now(),
+        });
+      } else if (cur && cur.status !== 'completed') {
+        this.upsertNode(run, {
+          ...cur,
           id: s.id,
           parentId: null,
           nodeType: 'stage',
@@ -344,8 +391,7 @@ class AgentTreeStore {
       activeGroupId: null,
       nodes: [],
     };
-    if (hasStages) this.ensureStageNode(run, 0, 'thinking');
-    else this.ensureActionGroup(run, null, 'planning');
+    if (!hasStages) this.ensureActionGroup(run, null, 'planning');
     this.runs.set(key, run);
     return run;
   }
@@ -360,6 +406,8 @@ module.exports = {
   AgentTreeStore,
   buildDynamicGroupSummary,
   extractOutputPreview,
+  formatExploreShellCmd,
   formatLineRangeTag,
   parseSubFileSpec,
+  summarizeShortLoopResponse,
 };

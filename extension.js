@@ -1,6 +1,12 @@
 'use strict';
 
-const { AgentTreeStore, extractOutputPreview, formatLineRangeTag, parseSubFileSpec } = require('./src/AgentTreeStore');
+const {
+  AgentTreeStore,
+  extractOutputPreview,
+  formatLineRangeTag,
+  parseSubFileSpec,
+  summarizeShortLoopResponse,
+} = require('./src/AgentTreeStore');
 const { hydrateConversationHistory } = require('./src/HistoryHydrator');
 
 const store = new AgentTreeStore();
@@ -85,10 +91,31 @@ function activate(context) {
     emitTreeSlot(store.startRun(p || {}));
   });
 
+  context.events.on('ai.loop.stage.skipped', (p) => {
+    store.recordEvent('ai.loop.stage.skipped');
+    const run = store.getRun(p);
+    if (!run || !p?.stageId) return;
+    const now = Date.now();
+    const idx = run.stages.findIndex((s) => s.id === p.stageId);
+    const stageMeta = idx >= 0 ? run.stages[idx] : { id: String(p.stageId), name: String(p.stageName || p.stageId) };
+    store.upsertNode(run, {
+      id: stageMeta.id,
+      parentId: null,
+      nodeType: 'stage',
+      taskId: run.taskId,
+      phase: store.inferPhase(stageMeta, Math.max(0, idx), Math.max(1, run.stages.length)),
+      status: 'skipped',
+      summary: stageMeta.name,
+      startedAt: now,
+      completedAt: now,
+    });
+    emitTreeSlot(run);
+  });
+
   context.events.on('ai.loop.thinking', (p) => {
     const run = store.getRun(p);
     if (!run || !run.active) return;
-    const snippet = typeof p?.thinkingSnippet === 'string' ? p.thinkingSnippet.trim() : '';
+    const snippet = summarizeShortLoopResponse(p?.thinkingSnippet);
     if (!snippet) return;
     const targetGroupId = run.activeGroupId || (!run.hasStages ? `plain::loop::${run.loopIndex}` : null);
     const grp = targetGroupId ? run.nodes.find((n) => n.id === targetGroupId) : null;
@@ -101,46 +128,27 @@ function activate(context) {
   context.events.on('ai.loop.turn', (p) => {
     store.recordEvent('ai.loop.turn');
     const run = store.getRun(p);
-    if (!run) return;
-    const thinkingText = typeof p.thinkingText === 'string' ? p.thinkingText.trim() : '';
-    const interimText = typeof p.interimText === 'string' ? p.interimText.trim() : '';
-    const turnNum = Number(p.turn ?? 0);
-    if (Number(p.toolCallCount || 0) > 0 && (thinkingText || interimText)) {
-      let stageId;
+    if (!run || !run.active) return;
+    const shortSummary = summarizeShortLoopResponse(
+      typeof p.interimText === 'string' && p.interimText.trim()
+        ? p.interimText
+        : typeof p.thinkingText === 'string'
+          ? p.thinkingText
+          : ''
+    );
+    if (Number(p.toolCallCount || 0) > 0 && shortSummary) {
       let containerId = null;
       if (run.hasStages) {
         const stageIdx = store.resolveStageIdx(run.stages, '', 'planning', p.stageId);
-        stageId = store.ensureStageNode(run, stageIdx >= 0 ? stageIdx : 0, 'executing');
+        const stageId = store.ensureStageNode(run, stageIdx >= 0 ? stageIdx : 0, 'executing');
         containerId = p.laneId
           ? store.ensureWorkerNode(run, stageId, String(p.laneId), String(p.agentName || p.agentId || 'Worker'), 'write')
           : stageId;
       }
       const groupId = store.ensureActionGroup(run, containerId, 'planning');
-      store.clearLiveResponseOnGroup(run, groupId);
-      const prefix = p.laneId ? `${p.laneId}-` : '';
-      if (thinkingText) {
-        store.upsertNode(run, {
-          id: `turn-${prefix}${turnNum}-thought`,
-          parentId: groupId,
-          stageId,
-          nodeType: 'thought',
-          taskId: run.taskId,
-          phase: 'planning',
-          status: 'completed',
-          summary: thinkingText,
-        });
-      }
-      if (interimText) {
-        store.upsertNode(run, {
-          id: `turn-${prefix}${turnNum}-message`,
-          parentId: groupId,
-          stageId,
-          nodeType: 'message',
-          taskId: run.taskId,
-          phase: 'planning',
-          status: 'completed',
-          summary: interimText,
-        });
+      const grp = run.nodes.find((n) => n.id === groupId);
+      if (grp) {
+        store.upsertNode(run, { ...grp, status: 'executing', liveResponse: shortSummary });
       }
     }
     emitTreeSlot(run);
@@ -172,13 +180,22 @@ function activate(context) {
     store.recordEvent('ai.loop.worker.finished');
     const run = store.getRun(p);
     if (!run) return;
+    const now = Date.now();
     const stageId = String(p.stageId || run.stages[0]?.id || 'stage-default');
     const workerId = store.ensureWorkerNode(run, stageId, String(p.laneId || 'w1'), String(p.agentName || p.agentId || 'Worker'), 'write');
     const existing = run.nodes.find((n) => n.id === workerId);
+    const workerStatus = String(p.status || 'completed');
     store.upsertNode(run, {
       ...(existing || { id: workerId, parentId: stageId, stageId, nodeType: 'worker', taskId: run.taskId, phase: 'coding', summary: String(p.agentName || 'Worker') }),
-      status: String(p.status || 'completed'),
+      status: workerStatus,
+      liveResponse: '',
+      completedAt: now,
     });
+    const workerGroupId = `${workerId}::actions`;
+    if (run.activeGroupId === workerGroupId) run.activeGroupId = null;
+    run.nodes = run.nodes
+      .filter((n) => !(n.parentId === workerGroupId && (n.nodeType === 'thought' || n.nodeType === 'message')))
+      .map((n) => (n.id === workerGroupId ? { ...n, status: workerStatus, liveResponse: '', completedAt: now } : n));
     emitTreeSlot(run);
   });
 
@@ -240,7 +257,10 @@ function activate(context) {
     let cacheMode = parsed.cached ? String(parsed.cacheMode || 'hit') : undefined;
     let cachedRange = parsed.cachedRange ? formatLineRangeTag(parsed.cachedRange) : undefined;
     let subFiles = Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? meta.subFiles : undefined;
-    let finalTarget = (reported && reported.target) || meta.target;
+    let finalTarget =
+      (typeof parsed.command === 'string' && parsed.command.trim() ? parsed.command.trim() : '') ||
+      (reported && reported.target) ||
+      meta.target;
     let finalFullPath = meta.fullPath;
     let finalExt = meta.ext;
     let batchStatusOk = p.ok !== false && parsed.ok !== false;
@@ -318,7 +338,10 @@ function activate(context) {
     if (!run) return;
     run.active = false;
     run.activeGroupId = null;
-    const active = run.nodes.find((n) => !n.parentId && n.status !== 'completed') || run.nodes[0];
+    run.nodes = run.nodes
+      .filter((n) => n.nodeType !== 'thought' && n.nodeType !== 'message')
+      .map((n) => (n.liveResponse ? { ...n, liveResponse: '' } : n));
+    const active = run.nodes.find((n) => !n.parentId && n.status !== 'completed' && n.status !== 'skipped') || run.nodes[0];
     if (active) store.upsertNode(run, { ...active, summary: `${active.summary} (Failed)`, status: 'error', liveResponse: '' });
     emitTreeSlot(run);
   });
@@ -330,11 +353,15 @@ function activate(context) {
     run.active = false;
     run.activeGroupId = null;
     const now = Date.now();
-    run.nodes = run.nodes.map((n) =>
-      n.status === 'thinking' || n.status === 'executing' || n.status === 'idle'
-        ? { ...n, status: 'canceled', liveResponse: '', completedAt: now }
-        : n
-    );
+    run.nodes = run.nodes
+      .filter((n) => n.nodeType !== 'thought' && n.nodeType !== 'message')
+      .map((n) =>
+        n.status === 'thinking' || n.status === 'executing' || n.status === 'idle'
+          ? { ...n, status: 'canceled', liveResponse: '', completedAt: now }
+          : n.liveResponse
+            ? { ...n, liveResponse: '' }
+            : n
+      );
     emitTreeSlot(run);
   });
 

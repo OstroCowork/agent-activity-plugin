@@ -42,6 +42,22 @@ export function CommandExpandableCard({
           }`}
         >
           <span className="truncate">{shortCmd}</span>
+          {node.cacheMode && node.cacheMode !== 'fresh' && (
+            <span
+              title="Served from DB SHA-256 directory cache"
+              style={{
+                fontSize: 9.5,
+                padding: '0px 5px',
+                borderRadius: 4,
+                border: '1px solid rgba(16,185,129,0.35)',
+                backgroundColor: 'rgba(16,185,129,0.1)',
+                color: '#6ee7b7',
+              }}
+              className="shrink-0 font-mono"
+            >
+              cached
+            </span>
+          )}
           <span className={`ostro-chev shrink-0 text-slate-500 transition-transform ${open ? 'rotate-90' : ''}`}>
             ›
           </span>

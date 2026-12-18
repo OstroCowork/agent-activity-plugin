@@ -96,7 +96,11 @@ export function Chevron() {
 }
 
 export const isBusy = (n: TreeNode): boolean =>
-  n.status !== 'completed' && n.status !== 'error' && n.status !== 'idle' && n.status !== 'canceled';
+  n.status !== 'completed' &&
+  n.status !== 'error' &&
+  n.status !== 'idle' &&
+  n.status !== 'canceled' &&
+  n.status !== 'skipped';
 
 export function formatDuration(startMs: number, endMs: number, isRunning = false): string {
   const elapsedSec = Math.max(0, Math.floor((endMs - startMs) / 1000));

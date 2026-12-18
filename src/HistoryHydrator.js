@@ -50,6 +50,12 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
     for (const s of bucket.stages) {
       const rawId = String(s.id || '');
       const shortId = rawId.startsWith(`${mId}::`) ? rawId.slice(mId.length + 2) : rawId;
+      const rawStatus = String(s.status || 'completed');
+      const hasStageWork =
+        bucket.workers.some((w) => String(w.parent_id || '').includes(shortId) || String(w.arguments_json || '').includes(`"${shortId}"`)) ||
+        bucket.tools.some((t) => String(t.parent_id || '') === shortId);
+      const effectiveStatus = rawStatus === 'skipped' || (rawStatus === 'idle' && !hasStageWork) ? 'skipped' : rawStatus;
+      const createdTs = Number(s.created_at || Date.now());
       run.stages.push({ id: shortId, name: String(s.action || s.target || 'Stage') });
       store.upsertNode(run, {
         id: shortId,
@@ -57,10 +63,10 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
         nodeType: 'stage',
         taskId: run.taskId,
         phase: String(s.phase || 'coding'),
-        status: String(s.status || 'completed'),
+        status: effectiveStatus,
         summary: String(s.action || s.target || 'Stage'),
-        startedAt: Number(s.created_at || Date.now()),
-        completedAt: Number(s.completed_at || s.created_at || Date.now()),
+        startedAt: createdTs,
+        completedAt: effectiveStatus === 'skipped' ? createdTs : Number(s.completed_at || createdTs),
       });
     }
 
@@ -135,7 +141,9 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
       let cacheMode = parsedContent.cached ? String(parsedContent.cacheMode || 'hit') : undefined;
       let cachedRange = parsedContent.cachedRange ? formatLineRangeTag(parsedContent.cachedRange) : undefined;
       let subFiles = Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? meta.subFiles : undefined;
-      let finalTarget = meta.target;
+      let finalTarget =
+        (typeof parsedContent.command === 'string' && parsedContent.command.trim() ? parsedContent.command.trim() : '') ||
+        meta.target;
       let finalFullPath = meta.fullPath;
       let finalExt = fileRec?.ext ? String(fileRec.ext) : meta.ext;
       let finalStatus = String(t.status || 'completed');

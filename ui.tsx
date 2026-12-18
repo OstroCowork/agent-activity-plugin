@@ -159,6 +159,31 @@ export default function AgentActivityTree({
           isBusy(stage) ||
           workers.some(isBusy) ||
           directGroups.some((g) => isBusy(g) || (toolsByGroup.get(g.id) ?? []).some(isBusy));
+        const isSkipped = !stageBusy && directGroups.length === 0 && workers.length === 0 && stage.status === 'skipped';
+        if (isSkipped) {
+          return (
+            <div
+              key={stage.id}
+              className="ostro-stage flex items-center gap-2 text-[11.5px]"
+              style={{ marginTop: 5, marginLeft: 14, paddingLeft: 10, borderLeft: '1px solid rgba(148,163,184,0.12)' }}
+            >
+              <span className="text-slate-500">{stage.summary}</span>
+              <span
+                style={{
+                  fontSize: 9.5,
+                  padding: '0px 6px',
+                  borderRadius: 4,
+                  border: '1px solid rgba(148,163,184,0.2)',
+                  backgroundColor: 'rgba(148,163,184,0.06)',
+                  color: '#64748b',
+                }}
+                className="font-mono"
+              >
+                skipped
+              </span>
+            </div>
+          );
+        }
         const stageEnd = stageBusy ? clockNow : stage.completedAt || stage.startedAt;
         const stageDur = formatDuration(stage.startedAt, stageEnd, stageBusy);
 
