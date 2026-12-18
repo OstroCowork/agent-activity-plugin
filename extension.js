@@ -1,6 +1,6 @@
 'use strict';
 
-const { AgentTreeStore, extractOutputPreview } = require('./src/AgentTreeStore');
+const { AgentTreeStore, extractOutputPreview, formatLineRangeTag, parseSubFileSpec } = require('./src/AgentTreeStore');
 const { hydrateConversationHistory } = require('./src/HistoryHydrator');
 
 const store = new AgentTreeStore();
@@ -210,6 +210,7 @@ function activate(context) {
       workspacePath: run.workspacePath,
       ext: meta.ext,
       lineRange: meta.lineRange,
+      ...(Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? { subFiles: meta.subFiles } : {}),
     });
     emitTreeSlot(run);
   });
@@ -235,6 +236,33 @@ function activate(context) {
       } catch { /* ignore */ }
     }
     const outputPreview = extractOutputPreview(p.toolName, p.rawOutput);
+    let resolvedRange = parsed.range ? formatLineRangeTag(parsed.range) : meta.lineRange;
+    let cacheMode = parsed.cached ? String(parsed.cacheMode || 'hit') : undefined;
+    let cachedRange = parsed.cachedRange ? formatLineRangeTag(parsed.cachedRange) : undefined;
+    let subFiles = Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? meta.subFiles : undefined;
+    let finalTarget = (reported && reported.target) || meta.target;
+    let finalFullPath = meta.fullPath;
+    let finalExt = meta.ext;
+    let batchStatusOk = p.ok !== false && parsed.ok !== false;
+
+    if (p.toolName === 'read_files' && Array.isArray(parsed.files)) {
+      const parsedSub = parsed.files.map(parseSubFileSpec).filter((f) => Boolean(f.relativePath));
+      if (parsedSub.length === 1 && parsedSub[0]) {
+        const only = parsedSub[0];
+        finalTarget = only.target;
+        finalFullPath = only.relativePath;
+        finalExt = only.ext;
+        resolvedRange = only.lineRange || resolvedRange;
+        cacheMode = only.cacheMode;
+        cachedRange = only.cachedRange;
+        subFiles = undefined;
+        batchStatusOk = only.ok !== false;
+      } else if (parsedSub.length > 1) {
+        subFiles = parsedSub;
+        batchStatusOk = parsedSub.some((f) => f.ok !== false);
+      }
+    }
+
     store.upsertNode(run, {
       id: `tool-${p.turn}-${p.toolCallId}`,
       parentId: groupId,
@@ -243,14 +271,17 @@ function activate(context) {
       groupKey: meta.groupKey,
       taskId: run.taskId,
       phase: meta.phase,
-      status: (reported && reported.status) || (p.ok !== false && parsed.ok !== false ? 'completed' : 'error'),
+      status: (reported && reported.status) || (batchStatusOk ? 'completed' : 'error'),
       summary: meta.summary,
       verb: (reported && reported.verb) || meta.verb,
-      target: (reported && reported.target) || meta.target,
-      fullPath: meta.fullPath,
+      target: finalTarget,
+      fullPath: finalFullPath,
       workspacePath: run.workspacePath,
-      ext: meta.ext,
-      lineRange: meta.lineRange,
+      ext: finalExt,
+      lineRange: resolvedRange,
+      ...(cacheMode ? { cacheMode } : {}),
+      ...(cachedRange ? { cachedRange } : {}),
+      ...(subFiles ? { subFiles } : {}),
       ...(typeof added === 'number' ? { added } : {}),
       ...(typeof removed === 'number' ? { removed } : {}),
       ...(editTarget ? { editTarget } : {}),

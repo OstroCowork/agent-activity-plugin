@@ -1,14 +1,21 @@
 'use strict';
 
-const { extractOutputPreview } = require('./AgentTreeStore');
+const { extractOutputPreview, formatLineRangeTag, parseSubFileSpec } = require('./AgentTreeStore');
 
 function hydrateConversationHistory(store, payload, emitTreeSlot) {
   store.recordEvent('conversation.history.loaded');
   const activities = Array.isArray(payload?.activities) ? payload.activities : [];
   const fileActivities = Array.isArray(payload?.fileActivities) ? payload.fileActivities : [];
   const filesByAct = new Map();
+  const fileListByAct = new Map();
   for (const f of fileActivities) {
-    if (f.activity_id) filesByAct.set(String(f.activity_id), f);
+    if (f.activity_id) {
+      const k = String(f.activity_id);
+      filesByAct.set(k, f);
+      const arr = fileListByAct.get(k) || [];
+      arr.push(f);
+      fileListByAct.set(k, arr);
+    }
   }
 
   const byMsg = new Map();
@@ -119,6 +126,53 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
         } catch { /* ignore */ }
       }
       const outputPreview = extractOutputPreview(toolName, String(t.content || ''));
+      let parsedContent = {};
+      try { parsedContent = t.content ? JSON.parse(String(t.content)) : {}; } catch { parsedContent = {}; }
+      let resolvedRange =
+        formatLineRangeTag(fileRec?.line_range) ||
+        formatLineRangeTag(parsedContent.range) ||
+        meta.lineRange;
+      let cacheMode = parsedContent.cached ? String(parsedContent.cacheMode || 'hit') : undefined;
+      let cachedRange = parsedContent.cachedRange ? formatLineRangeTag(parsedContent.cachedRange) : undefined;
+      let subFiles = Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? meta.subFiles : undefined;
+      let finalTarget = meta.target;
+      let finalFullPath = meta.fullPath;
+      let finalExt = fileRec?.ext ? String(fileRec.ext) : meta.ext;
+      let finalStatus = String(t.status || 'completed');
+
+      if (toolName === 'read_files') {
+        let parsedSub = [];
+        if (Array.isArray(parsedContent.files) && parsedContent.files.length > 0) {
+          parsedSub = parsedContent.files.map(parseSubFileSpec).filter((f) => Boolean(f.relativePath));
+        } else {
+          const dbSub = fileListByAct.get(rawId) || [];
+          parsedSub = dbSub
+            .filter((f) => f && f.file_path && f.file_path !== '.')
+            .map((f) =>
+              parseSubFileSpec({
+                relativePath: f.file_path,
+                range: f.line_range,
+                ok: !String(f.summary || '').startsWith('missing:'),
+              })
+            );
+        }
+        if (parsedSub.length === 1 && parsedSub[0]) {
+          const only = parsedSub[0];
+          finalTarget = only.target;
+          finalFullPath = only.relativePath;
+          finalExt = only.ext;
+          resolvedRange = only.lineRange || resolvedRange;
+          cacheMode = only.cacheMode;
+          cachedRange = only.cachedRange;
+          subFiles = undefined;
+        } else if (parsedSub.length > 1) {
+          subFiles = parsedSub;
+          if (parsedSub.some((f) => f.ok !== false) && finalStatus === 'error') {
+            finalStatus = 'completed';
+          }
+        }
+      }
+
       store.upsertNode(run, {
         id: shortId,
         parentId: groupId,
@@ -127,14 +181,17 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
         groupKey: meta.groupKey,
         taskId: run.taskId,
         phase: String(t.phase || meta.phase),
-        status: String(t.status || 'completed'),
+        status: finalStatus,
         summary: meta.summary,
         verb: meta.verb,
-        target: meta.target,
-        fullPath: meta.fullPath,
+        target: finalTarget,
+        fullPath: finalFullPath,
         workspacePath: String(payload.workspacePath || ''),
-        ext: fileRec?.ext ? String(fileRec.ext) : meta.ext,
-        lineRange: fileRec?.line_range ? String(fileRec.line_range) : meta.lineRange,
+        ext: finalExt,
+        lineRange: resolvedRange,
+        ...(cacheMode ? { cacheMode } : {}),
+        ...(cachedRange ? { cachedRange } : {}),
+        ...(subFiles ? { subFiles } : {}),
         ...(typeof fileRec?.lines_added === 'number' && (toolName === 'edit_file' || toolName === 'write_file') ? { added: fileRec.lines_added } : {}),
         ...(typeof fileRec?.lines_removed === 'number' && (toolName === 'edit_file' || toolName === 'write_file') ? { removed: fileRec.lines_removed } : {}),
         ...(histEditTarget ? { editTarget: histEditTarget } : {}),

@@ -16,6 +16,42 @@ function capitalize(str) {
   return str ? str.charAt(0).toUpperCase() + str.slice(1) : '';
 }
 
+function formatLineRangeTag(rawRange) {
+  if (!rawRange) return undefined;
+  const clean = String(rawRange).trim();
+  if (!clean) return undefined;
+  if (/^#Line\s+/i.test(clean)) return `#Line ${clean.replace(/^#Line\s+/i, '').trim()}`;
+  const stripped = clean.replace(/^#L/i, '').replace(/^L/i, '').trim();
+  return stripped ? `#Line ${stripped}` : undefined;
+}
+
+function parseSubFileSpec(item) {
+  const isObj = Boolean(item && typeof item === 'object');
+  const rp = String(isObj ? (item.relativePath || item.path || '') : (item || '')).trim();
+  const segs = rp.split(/[\\/]/).filter(Boolean);
+  const base = segs.length > 0 ? segs[segs.length - 1] : rp;
+  const dotIdx = base.lastIndexOf('.');
+  const ext = dotIdx > 0 ? base.slice(dotIdx + 1).toLowerCase() : undefined;
+  let lineRange;
+  if (isObj && item.range) {
+    lineRange = formatLineRangeTag(item.range);
+  } else if (isObj && item.startLine && item.endLine) {
+    lineRange = `#Line ${item.startLine}-${item.endLine}`;
+  } else if (isObj && item.startLine) {
+    lineRange = `#Line ${item.startLine}`;
+  }
+  return {
+    relativePath: rp,
+    target: base,
+    ext,
+    lineRange,
+    cached: Boolean(isObj && item.cached),
+    cacheMode: isObj && item.cached ? String(item.cacheMode || 'hit') : undefined,
+    cachedRange: isObj && item.cachedRange ? formatLineRangeTag(item.cachedRange) : undefined,
+    ok: isObj ? item.ok !== false : true,
+  };
+}
+
 function buildDynamicGroupSummary(tools) {
   if (!tools || tools.length === 0) return 'Working...';
   const seen = [];
@@ -101,13 +137,40 @@ class AgentTreeStore {
       return { verb: 'Searched', target: pat, fullPath: pathVal, phase: 'indexing', groupKey: 'explore', summary: `Searched ${pat}` };
     }
     if (toolName === 'read_file') {
-      const lr = args.startLine && args.endLine ? `#L${args.startLine}-${args.endLine}` : undefined;
+      const lr =
+        args.startLine && args.endLine
+          ? `#Line ${args.startLine}-${args.endLine}`
+          : args.startLine
+            ? `#Line ${args.startLine}`
+            : undefined;
       return { verb: 'Analyzed', target, fullPath: pathVal, ext, lineRange: lr, phase: 'indexing', groupKey: 'analyze', summary: `Analyzed ${target}` };
     }
     if (toolName === 'read_files') {
-      const list = Array.isArray(args.relativePaths) ? args.relativePaths.map(String) : [];
-      const label = list.length === 1 && list[0] ? list[0].split(/[\\/]/).pop() || list[0] : `${list.length} files`;
-      return { verb: 'Analyzed', target: label, fullPath: list[0] || '.', phase: 'indexing', groupKey: 'analyze', summary: `Analyzed ${label}` };
+      const rawList = Array.isArray(args.relativePaths) ? args.relativePaths : [];
+      const subFiles = rawList.map(parseSubFileSpec).filter((f) => Boolean(f.relativePath));
+      if (subFiles.length === 1 && subFiles[0]) {
+        const only = subFiles[0];
+        return {
+          verb: 'Analyzed',
+          target: only.target,
+          fullPath: only.relativePath,
+          ext: only.ext,
+          lineRange: only.lineRange,
+          phase: 'indexing',
+          groupKey: 'analyze',
+          summary: `Analyzed ${only.target}`,
+        };
+      }
+      const label = `${subFiles.length} files`;
+      return {
+        verb: 'Analyzed',
+        target: label,
+        fullPath: subFiles[0]?.relativePath || '.',
+        subFiles,
+        phase: 'indexing',
+        groupKey: 'analyze',
+        summary: `Analyzed ${label}`,
+      };
     }
     if (toolName === 'query_conversation_db') {
       const sql = String(args.sql || '');
@@ -293,4 +356,10 @@ class AgentTreeStore {
   }
 }
 
-module.exports = { AgentTreeStore, buildDynamicGroupSummary, extractOutputPreview };
+module.exports = {
+  AgentTreeStore,
+  buildDynamicGroupSummary,
+  extractOutputPreview,
+  formatLineRangeTag,
+  parseSubFileSpec,
+};

@@ -1,5 +1,16 @@
 import React, { useEffect, useState } from 'react';
 
+export interface SubFileItem {
+  relativePath: string;
+  target: string;
+  ext?: string;
+  lineRange?: string;
+  cached?: boolean;
+  cacheMode?: string;
+  cachedRange?: string;
+  ok?: boolean;
+}
+
 export interface TreeNode {
   id: string;
   parentId: string | null;
@@ -19,6 +30,9 @@ export interface TreeNode {
   workspacePath?: string;
   ext?: string;
   lineRange?: string;
+  cacheMode?: string;
+  cachedRange?: string;
+  subFiles?: SubFileItem[];
   added?: number;
   removed?: number;
   startedAt: number;
@@ -30,6 +44,10 @@ export const EXT_BADGES: Record<string, { label: string; cls: string }> = {
   tsx: { label: '⚛', cls: 'text-sky-400' },
   js: { label: 'JS', cls: 'text-amber-300' },
   jsx: { label: '⚛', cls: 'text-amber-300' },
+  mjs: { label: 'JS', cls: 'text-amber-300' },
+  cjs: { label: 'JS', cls: 'text-amber-300' },
+  html: { label: '<>', cls: 'text-amber-200' },
+  sql: { label: 'SQL', cls: 'text-emerald-300' },
   json: { label: '{}', cls: 'text-amber-200' },
   md: { label: 'M', cls: 'text-slate-300' },
   css: { label: '#', cls: 'text-sky-300' },
@@ -43,7 +61,7 @@ export const EXT_BADGES: Record<string, { label: string; cls: string }> = {
 const SHIMMER_STYLE_ID = 'ostro-plugin-shimmer-style';
 const SHIMMER_CSS =
   '.ostro-chev{display:inline-block;transition:transform .15s ease}details[open]>summary .ostro-chev{transform:rotate(90deg)}' +
-  'details.ostro-tree summary::-webkit-details-marker,details.ostro-tree summary::marker,details.ostro-cmd summary::-webkit-details-marker,details.ostro-cmd summary::marker{display:none;content:""}' +
+  'details.ostro-tree summary::-webkit-details-marker,details.ostro-tree summary::marker,details.ostro-cmd summary::-webkit-details-marker,details.ostro-cmd summary::marker,details.ostro-subfiles summary::-webkit-details-marker,details.ostro-subfiles summary::marker{display:none;content:""}' +
   '@keyframes ostroTextHighlight{0%{background-position:200% 0}100%{background-position:-200% 0}}' +
   '.ostro-text-highlighter{display:inline-block;background:linear-gradient(90deg,#64748b 0%,#bae6fd 50%,#64748b 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:ostroTextHighlight 3.6s ease-in-out infinite;font-weight:500}' +
   'details.ostro-stage[open]>summary .ostro-stage-label,details.ostro-worker[open]>summary .ostro-worker-label,details.ostro-group[open]>summary .ostro-group-label{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;-webkit-text-fill-color:#94a3b8!important;color:#94a3b8!important;animation:none!important;font-weight:400}';

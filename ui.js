@@ -1,4 +1,3 @@
-"use strict";
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -17,7 +16,7 @@ var __copyProps = (to, from, except, desc) => {
 };
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-// extensions/plugins/agent-activity-plugin/ui.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/ui.tsx
 var ui_exports = {};
 __export(ui_exports, {
   default: () => AgentActivityTree,
@@ -26,7 +25,7 @@ __export(ui_exports, {
 module.exports = __toCommonJS(ui_exports);
 var import_react3 = require("react");
 
-// extensions/plugins/agent-activity-plugin/src/treeHelpers.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/src/treeHelpers.tsx
 var import_react = require("react");
 var import_jsx_runtime = require("react/jsx-runtime");
 var EXT_BADGES = {
@@ -34,6 +33,10 @@ var EXT_BADGES = {
   tsx: { label: "\u269B", cls: "text-sky-400" },
   js: { label: "JS", cls: "text-amber-300" },
   jsx: { label: "\u269B", cls: "text-amber-300" },
+  mjs: { label: "JS", cls: "text-amber-300" },
+  cjs: { label: "JS", cls: "text-amber-300" },
+  html: { label: "<>", cls: "text-amber-200" },
+  sql: { label: "SQL", cls: "text-emerald-300" },
   json: { label: "{}", cls: "text-amber-200" },
   md: { label: "M", cls: "text-slate-300" },
   css: { label: "#", cls: "text-sky-300" },
@@ -44,7 +47,7 @@ var EXT_BADGES = {
   plugin: { label: "\u26A1", cls: "text-sky-300" }
 };
 var SHIMMER_STYLE_ID = "ostro-plugin-shimmer-style";
-var SHIMMER_CSS = '.ostro-chev{display:inline-block;transition:transform .15s ease}details[open]>summary .ostro-chev{transform:rotate(90deg)}details.ostro-tree summary::-webkit-details-marker,details.ostro-tree summary::marker,details.ostro-cmd summary::-webkit-details-marker,details.ostro-cmd summary::marker{display:none;content:""}@keyframes ostroTextHighlight{0%{background-position:200% 0}100%{background-position:-200% 0}}.ostro-text-highlighter{display:inline-block;background:linear-gradient(90deg,#64748b 0%,#bae6fd 50%,#64748b 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:ostroTextHighlight 3.6s ease-in-out infinite;font-weight:500}details.ostro-stage[open]>summary .ostro-stage-label,details.ostro-worker[open]>summary .ostro-worker-label,details.ostro-group[open]>summary .ostro-group-label{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;-webkit-text-fill-color:#94a3b8!important;color:#94a3b8!important;animation:none!important;font-weight:400}';
+var SHIMMER_CSS = '.ostro-chev{display:inline-block;transition:transform .15s ease}details[open]>summary .ostro-chev{transform:rotate(90deg)}details.ostro-tree summary::-webkit-details-marker,details.ostro-tree summary::marker,details.ostro-cmd summary::-webkit-details-marker,details.ostro-cmd summary::marker,details.ostro-subfiles summary::-webkit-details-marker,details.ostro-subfiles summary::marker{display:none;content:""}@keyframes ostroTextHighlight{0%{background-position:200% 0}100%{background-position:-200% 0}}.ostro-text-highlighter{display:inline-block;background:linear-gradient(90deg,#64748b 0%,#bae6fd 50%,#64748b 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:ostroTextHighlight 3.6s ease-in-out infinite;font-weight:500}details.ostro-stage[open]>summary .ostro-stage-label,details.ostro-worker[open]>summary .ostro-worker-label,details.ostro-group[open]>summary .ostro-group-label{background:none!important;-webkit-background-clip:initial!important;background-clip:initial!important;-webkit-text-fill-color:#94a3b8!important;color:#94a3b8!important;animation:none!important;font-weight:400}';
 function ensureShimmerStyle() {
   if (typeof document === "undefined") return;
   let el = document.getElementById(SHIMMER_STYLE_ID);
@@ -104,7 +107,7 @@ function summarizeCommand(rawCmd) {
   return s.length > 52 ? `${s.slice(0, 50)}\u2026` : s;
 }
 
-// extensions/plugins/agent-activity-plugin/src/CommandExpandableCard.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/src/CommandExpandableCard.tsx
 var import_react2 = require("react");
 var import_jsx_runtime2 = require("react/jsx-runtime");
 function CommandExpandableCard({
@@ -192,20 +195,40 @@ ${node.outputPreview}` : cmdText;
   ] });
 }
 
-// extensions/plugins/agent-activity-plugin/src/ToolRow.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/src/ToolRow.tsx
 var import_jsx_runtime3 = require("react/jsx-runtime");
+function CacheBadge({ mode, cachedRange }) {
+  if (!mode || mode === "fresh") return null;
+  const isDelta = mode === "delta";
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    "span",
+    {
+      title: isDelta && cachedRange ? `DB SHA-256 cached ${cachedRange}; fetched extra lines only` : "Served from DB SHA-256 cache",
+      style: {
+        fontSize: 9.5,
+        padding: "0px 5px",
+        borderRadius: 4,
+        border: isDelta ? "1px solid rgba(56,189,248,0.35)" : "1px solid rgba(16,185,129,0.35)",
+        backgroundColor: isDelta ? "rgba(56,189,248,0.1)" : "rgba(16,185,129,0.1)",
+        color: isDelta ? "#7dd3fc" : "#6ee7b7"
+      },
+      className: "shrink-0 font-mono",
+      children: isDelta ? "+extra" : "cached"
+    }
+  );
+}
 function ToolRow({
   node,
   active,
   workspacePath,
-  executePluginCommand,
-  onSelectNode
+  executePluginCommand
 }) {
-  const openViewer = (ev, showDiff = false) => {
+  const openViewer = (ev, showDiff = false, override) => {
     if (ev) ev.stopPropagation();
     if (!executePluginCommand) return;
     void executePluginCommand("agent-activity.openNode", {
       ...node,
+      ...override || {},
       showDiff,
       workspacePath: node.workspacePath || workspacePath || ""
     });
@@ -225,12 +248,87 @@ function ToolRow({
       }
     );
   }
+  if (Array.isArray(node.subFiles) && node.subFiles.length > 1) {
+    const cachedCount = node.subFiles.filter((f) => f.cached || f.cacheMode && f.cacheMode !== "fresh").length;
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("details", { open: true, className: `ostro-subfiles ${colorClass}`, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("summary", { className: "inline-flex w-fit cursor-pointer list-none items-center gap-1.5 leading-relaxed select-none hover:text-slate-200", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `shrink-0 ${active ? "ostro-text-highlighter" : ""}`, children: node.verb || "Analyzed" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `font-medium ${active ? "ostro-text-highlighter" : "text-slate-200"}`, children: node.target || `${node.subFiles.length} files` }),
+        cachedCount > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
+          "span",
+          {
+            style: {
+              fontSize: 9.5,
+              padding: "0px 5px",
+              borderRadius: 4,
+              border: "1px solid rgba(16,185,129,0.35)",
+              backgroundColor: "rgba(16,185,129,0.1)",
+              color: "#6ee7b7"
+            },
+            className: "shrink-0 font-mono",
+            children: [
+              cachedCount,
+              "/",
+              node.subFiles.length,
+              " cached"
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Chevron, {})
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+        "div",
+        {
+          style: {
+            marginTop: 3,
+            marginLeft: 14,
+            paddingLeft: 10,
+            borderLeft: "1px solid rgba(148,163,184,0.16)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 3
+          },
+          children: node.subFiles.map((sf, idx) => {
+            const sfBadge = sf.ext ? EXT_BADGES[sf.ext] : void 0;
+            const sfOk = sf.ok !== false;
+            const sfContent = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+              sfBadge && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `shrink-0 font-mono text-[10px] font-bold ${sfBadge.cls}`, children: sfBadge.label }),
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `truncate font-medium ${sfOk ? "text-slate-200" : "text-rose-400/80"}`, children: sf.target || sf.relativePath }),
+              sf.lineRange && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "shrink-0 font-mono text-[10px] text-slate-400", children: sf.lineRange }),
+              !sfOk && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "shrink-0 font-mono text-[9.5px] text-rose-400/80", children: "(not found)" }),
+              sfOk && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(CacheBadge, { mode: sf.cacheMode, cachedRange: sf.cachedRange })
+            ] });
+            return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "flex items-center gap-1.5 text-[11.5px] leading-relaxed text-slate-400", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "shrink-0 text-slate-500", children: "Analyzed" }),
+              sfOk && executePluginCommand ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+                "button",
+                {
+                  type: "button",
+                  onClick: (ev) => openViewer(ev, false, {
+                    target: sf.target,
+                    fullPath: sf.relativePath,
+                    ext: sf.ext,
+                    lineRange: sf.lineRange,
+                    groupKey: "analyze"
+                  }),
+                  title: `Click to view ${sf.relativePath}${sf.lineRange ? ` (${sf.lineRange})` : ""}`,
+                  className: "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 text-left hover:text-white hover:underline",
+                  children: sfContent
+                }
+              ) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "inline-flex min-w-0 max-w-full items-center gap-1.5", children: sfContent })
+            ] }, `${sf.relativePath}-${idx}`);
+          })
+        }
+      )
+    ] });
+  }
   const canOpenReadOnly = node.groupKey === "analyze" || node.groupKey === "edit" || node.groupKey === "explore" || node.groupKey === "browser";
   const hasDiffStats = typeof node.added === "number" && node.added > 0 || typeof node.removed === "number" && node.removed > 0;
   const fileLabel = /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
     badge && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `shrink-0 font-mono text-[10px] font-bold ${badge.cls}`, children: badge.label }),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: `truncate font-medium ${active ? "ostro-text-highlighter" : "text-slate-200"}`, children: node.target || node.summary }),
-    node.lineRange && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "shrink-0 font-mono text-[10px] text-slate-500", children: node.lineRange })
+    node.lineRange && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "shrink-0 font-mono text-[10px] text-slate-400", children: node.lineRange }),
+    /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(CacheBadge, { mode: node.cacheMode, cachedRange: node.cachedRange })
   ] });
   const diffLabel = hasDiffStats ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
     typeof node.added === "number" && node.added > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "shrink-0 font-mono text-[10px] text-emerald-400", children: [
@@ -273,7 +371,7 @@ function ToolRow({
   ] });
 }
 
-// extensions/plugins/agent-activity-plugin/src/ActivityBranches.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/src/ActivityBranches.tsx
 var import_jsx_runtime4 = require("react/jsx-runtime");
 function ActionGroupBranch({
   group,
@@ -419,7 +517,7 @@ function WorkerBranch({
   ] });
 }
 
-// extensions/plugins/agent-activity-plugin/ui.tsx
+// ../../Nodejs/OstroCoworkRegistries/plugins/agent-activity-plugin/ui.tsx
 var import_jsx_runtime5 = require("react/jsx-runtime");
 var slot = "chat.tree";
 function AgentActivityTree({
