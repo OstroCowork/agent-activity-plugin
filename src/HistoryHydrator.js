@@ -211,6 +211,12 @@ function hydrateConversationHistory(store, payload, emitTreeSlot) {
         completedAt: Number(t.completed_at || t.created_at || Date.now()),
       });
     }
+    const snapshotNodes = [...run.nodes];
+    for (const node of snapshotNodes) {
+      if (node.nodeType === 'worker' && node.status === 'completed') {
+        store.ensureWorkerCachedLeaf(run, node.id, node.completedAt || node.startedAt || Date.now());
+      }
+    }
     store.runs.set(mId, run);
     emitTreeSlot(run);
   }

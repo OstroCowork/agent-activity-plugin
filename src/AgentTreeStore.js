@@ -147,6 +147,43 @@ class AgentTreeStore {
         summary: `Browser ${toolName.replace(/^browser_/, '')}: ${target}`,
       };
     }
+    if (toolName && (toolName.startsWith('wi_') || toolName.startsWith('mcp__atlassian_jira__'))) {
+      const short = toolName.replace(/^mcp__atlassian_jira__/, '');
+      const key = String(args.issueKey || args.key || '').trim();
+      const map = {
+        wi_create: () => ({ verb: 'Created', target: args.issueType ? `${args.issueType}: ${args.summary || 'work item'}` : String(args.summary || 'work item') }),
+        jira_create_issue: () => ({ verb: 'Created', target: args.issueType ? `${args.issueType}: ${args.summary || 'Jira issue'}` : String(args.summary || 'Jira issue') }),
+        wi_update: () => ({ verb: 'Updated', target: key || 'work item' }),
+        jira_update_issue: () => ({ verb: 'Updated', target: key || 'Jira issue' }),
+        wi_assign: () => ({ verb: 'Assigned', target: `${key || 'work item'}${args.assignee ? ` -> ${args.assignee}` : ''}` }),
+        jira_assign_issue: () => ({ verb: 'Assigned', target: `${key || 'Jira issue'}${args.accountId ? ` -> ${args.accountId}` : ''}` }),
+        wi_transition: () => ({ verb: 'Moved', target: `${key || 'work item'}${args.status ? ` -> ${args.status}` : ''}` }),
+        jira_transition_issue: () => ({ verb: 'Moved', target: `${key || 'Jira issue'}${args.transition ? ` -> ${args.transition}` : ''}` }),
+        wi_comment: () => ({ verb: 'Commented', target: key || 'work item' }),
+        jira_add_comment: () => ({ verb: 'Commented', target: key || 'Jira issue' }),
+        wi_search: () => ({ verb: 'Searched', target: String(args.query || args.status || 'work items') }),
+        jira_search: () => ({ verb: 'Searched Jira', target: String(args.jql || 'issues') }),
+        wi_get: () => ({ verb: 'Inspected', target: key || 'work item' }),
+        jira_get_issue: () => ({ verb: 'Inspected', target: key || 'Jira issue' }),
+        jira_list_projects: () => ({ verb: 'Listed', target: 'Jira projects' }),
+        jira_list_transitions: () => ({ verb: 'Listed', target: `${key || 'issue'} transitions` }),
+      };
+      const meta = (map[short] || (() => ({ verb: 'Tracker', target: short })))();
+      const targetStr = String(meta.target).slice(0, 64);
+      const isRead = /search|get|list/i.test(short);
+      return {
+        verb: meta.verb,
+        target: targetStr,
+        ext: 'tracker',
+        phase: isRead ? 'indexing' : 'coding',
+        groupKey: 'plugin',
+        summary: `${meta.verb} ${targetStr}`,
+      };
+    }
+    if (toolName === 'ask_user_input') {
+      const label = String(args.title || 'User input');
+      return { verb: 'Asked User', target: label.slice(0, 64), ext: 'plugin', phase: 'planning', groupKey: 'plugin', summary: `Asked User: ${label}` };
+    }
     if (isPluginTool) {
       return { verb: 'Plugin', target: toolName, ext: 'plugin', phase: 'coding', groupKey: 'plugin', summary: `Plugin: ${toolName}` };
     }
@@ -320,6 +357,50 @@ class AgentTreeStore {
   clearLiveResponseOnGroup(run, groupId) {
     const grp = run.nodes.find((n) => n.id === groupId);
     if (grp && grp.liveResponse) this.upsertNode(run, { ...grp, liveResponse: '' });
+  }
+
+  ensureWorkerCachedLeaf(run, workerId, ts) {
+    if (!run || !workerId) return;
+    const worker = run.nodes.find((n) => n.id === workerId && n.nodeType === 'worker');
+    if (!worker || worker.status !== 'completed') return;
+    const hasChildWorker = run.nodes.some((n) => n.parentId === workerId && n.nodeType === 'worker');
+    if (hasChildWorker) return;
+    const groupIds = new Set(run.nodes.filter((n) => n.parentId === workerId && n.nodeType === 'group').map((g) => g.id));
+    const hasToolLeaf = run.nodes.some((n) => n.parentId && groupIds.has(n.parentId) && n.nodeType === 'tool');
+    if (hasToolLeaf) return;
+    const now = ts || worker.completedAt || worker.startedAt || Date.now();
+    const groupId = `${workerId}::actions`;
+    this.upsertNode(run, {
+      id: groupId,
+      parentId: workerId,
+      stageId: worker.stageId,
+      nodeType: 'group',
+      loopIndex: run.loopIndex || 0,
+      taskId: run.taskId,
+      phase: worker.phase || 'planning',
+      status: 'completed',
+      summary: 'Used cached context',
+      liveResponse: '',
+      startedAt: worker.startedAt || now,
+      completedAt: now,
+    });
+    this.upsertNode(run, {
+      id: `${workerId}::cached`,
+      parentId: groupId,
+      stageId: worker.stageId,
+      nodeType: 'tool',
+      groupKey: 'db',
+      taskId: run.taskId,
+      phase: worker.phase || 'planning',
+      status: 'completed',
+      summary: 'Used cached context',
+      verb: 'Used',
+      target: 'cached context',
+      ext: 'db',
+      cacheMode: 'hit',
+      startedAt: worker.startedAt || now,
+      completedAt: now,
+    });
   }
 
   syncGroupStatuses(run) {

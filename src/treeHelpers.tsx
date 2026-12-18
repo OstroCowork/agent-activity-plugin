@@ -56,6 +56,7 @@ export const EXT_BADGES: Record<string, { label: string; cls: string }> = {
   skill: { label: 'SK', cls: 'text-fuchsia-300' },
   web: { label: '🌐', cls: 'text-sky-300' },
   plugin: { label: '⚡', cls: 'text-sky-300' },
+  tracker: { label: 'WI', cls: 'text-sky-300' },
 };
 
 const SHIMMER_STYLE_ID = 'ostro-plugin-shimmer-style';

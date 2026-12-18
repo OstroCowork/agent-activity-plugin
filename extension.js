@@ -196,6 +196,9 @@ function activate(context) {
     run.nodes = run.nodes
       .filter((n) => !(n.parentId === workerGroupId && (n.nodeType === 'thought' || n.nodeType === 'message')))
       .map((n) => (n.id === workerGroupId ? { ...n, status: workerStatus, liveResponse: '', completedAt: now } : n));
+    if (workerStatus === 'completed') {
+      store.ensureWorkerCachedLeaf(run, workerId, now);
+    }
     emitTreeSlot(run);
   });
 
@@ -257,7 +260,14 @@ function activate(context) {
     let cacheMode = parsed.cached ? String(parsed.cacheMode || 'hit') : undefined;
     let cachedRange = parsed.cachedRange ? formatLineRangeTag(parsed.cachedRange) : undefined;
     let subFiles = Array.isArray(meta.subFiles) && meta.subFiles.length > 1 ? meta.subFiles : undefined;
+    const parsedKey =
+      (typeof parsed.key === 'string' && parsed.key.trim()) ||
+      (parsed.item && typeof parsed.item.key === 'string' && parsed.item.key.trim()) ||
+      (parsed.result && typeof parsed.result.key === 'string' && parsed.result.key.trim()) ||
+      (parsed.result && parsed.result.item && typeof parsed.result.item.key === 'string' && parsed.result.item.key.trim()) ||
+      '';
     let finalTarget =
+      (parsedKey && (p.toolName === 'wi_create' || p.toolName === 'mcp__atlassian_jira__jira_create_issue') ? parsedKey : '') ||
       (typeof parsed.command === 'string' && parsed.command.trim() ? parsed.command.trim() : '') ||
       (reported && reported.target) ||
       meta.target;
